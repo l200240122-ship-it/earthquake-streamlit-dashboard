@@ -1,7 +1,7 @@
-
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
@@ -13,8 +13,9 @@ st.set_page_config(
 
 st.title("🌍 Global Earthquake Monitoring Dashboard")
 st.caption(
-    "USGS API → PySpark → Supabase → Streamlit Cloud"
+    "USGS API → PySpark → Supabase PostgreSQL → Streamlit Cloud"
 )
+
 
 @st.cache_resource
 def get_engine():
@@ -58,23 +59,43 @@ def load_data():
 
 
 if st.button("🔄 Refresh Data from Supabase"):
-    st.cache_data.clear()
+    load_data.clear()
 
 df_clean, df_summary = load_data()
 
-# Filter
+# Filter sidebar
 st.sidebar.header("Filter Data")
 
 min_mag = st.sidebar.slider(
     "Minimum Magnitude", 0.0, 8.0, 2.0, 0.5
 )
 
-search_place = st.sidebar.text_input(
-    "Search Location"
+magnitude_options = [
+    "Minor", "Light", "Moderate", "Strong"
+]
+
+selected_categories = st.sidebar.multiselect(
+    "Magnitude Category",
+    magnitude_options,
+    default=magnitude_options
 )
 
+search_place = st.sidebar.text_input(
+    "Search Location (e.g., Alaska, Japan)"
+)
+
+# Kategori magnitudo
+df_clean["magnitude_category"] = pd.cut(
+    df_clean["magnitude"],
+    bins=[-float("inf"), 3.0, 4.0, 5.0, float("inf")],
+    labels=["Minor", "Light", "Moderate", "Strong"],
+    right=False
+)
+
+# Filter data
 filtered = df_clean[
-    df_clean["magnitude"] >= min_mag
+    (df_clean["magnitude"] >= min_mag) &
+    (df_clean["magnitude_category"].isin(selected_categories))
 ].copy()
 
 if search_place:
@@ -109,7 +130,7 @@ c4.metric(
     if len(filtered) else 0
 )
 
-# Grafik dan peta
+# Grafik magnitudo
 col_left, col_right = st.columns([1, 1.3])
 
 with col_left:
@@ -128,6 +149,7 @@ with col_left:
         use_container_width=True
     )
 
+# Peta gempa
 with col_right:
     st.subheader("Earthquake Epicenter Map")
 
@@ -140,7 +162,37 @@ with col_right:
                 }
             )
         )
+    else:
+        st.info("No earthquake data available.")
 
+# Grafik distribusi kedalaman
+st.subheader("Earthquake Depth Distribution")
+
+depth_data = filtered.dropna(
+    subset=["depth_km", "magnitude"]
+)
+
+if len(depth_data) > 0:
+    fig_depth = px.histogram(
+        depth_data,
+        x="depth_km",
+        color="magnitude_category",
+        nbins=30,
+        title="Distribution of Earthquake Depth",
+        labels={
+            "depth_km": "Depth (km)",
+            "count": "Number of Events"
+        }
+    )
+
+    st.plotly_chart(
+        fig_depth,
+        use_container_width=True
+    )
+else:
+    st.info("No depth data available.")
+
+# Tabel data
 st.subheader("Cleaned Earthquake Records")
 
 st.dataframe(
